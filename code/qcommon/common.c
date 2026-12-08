@@ -2290,6 +2290,14 @@ Com_Frame
 =================
 */
 void Com_Frame( void ) {
+#ifdef __vita__
+	static unsigned int vita_frame_trace = 0;
+	unsigned int vita_frame_trace_id = vita_frame_trace + 1;
+	if (vita_frame_trace < 3) {
+		fprintf(stdout, "[VITA frame-test] Com_Frame enter #%u\\n", vita_frame_trace_id);
+		fflush(stdout);
+	}
+#endif
 
 	int		msec, minMsec;
 	int		timeVal, timeValSV;
@@ -2477,7 +2485,19 @@ void Com_Frame( void ) {
 		timeBeforeClient = Sys_Milliseconds ();
 	}
 
+#ifdef __vita__
+	if (vita_frame_trace < 3) {
+		fprintf(stdout, "[VITA frame-test] before CL_Frame #%u\\n", vita_frame_trace_id);
+		fflush(stdout);
+	}
+#endif
 	CL_Frame( msec );
+#ifdef __vita__
+	if (vita_frame_trace < 3) {
+		fprintf(stdout, "[VITA frame-test] after CL_Frame #%u\\n", vita_frame_trace_id);
+		fflush(stdout);
+	}
+#endif
 
 	if ( com_speeds->integer ) {
 		timeAfter = Sys_Milliseconds ();
@@ -2567,6 +2587,13 @@ void Com_Frame( void ) {
     Sys_ProcessBackgroundTasks();
 
 	com_frameNumber++;
+#ifdef __vita__
+	if (vita_frame_trace < 3) {
+		fprintf(stdout, "[VITA frame-test] Com_Frame complete #%u\\n", vita_frame_trace_id);
+		fflush(stdout);
+	}
+	vita_frame_trace++;
+#endif
 }
 
 /*
