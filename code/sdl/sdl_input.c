@@ -760,9 +760,8 @@ static void IN_GamepadMove( void )
 		}
 	}
 
-	/* In the Vita UI, the left stick should navigate keyboard-style menus.
-	 * Keep the right stick free for the cursor, and do not leak left-stick
-	 * movement/look axes into gameplay while the UI catcher is active. */
+	/* In the Vita UI, the left stick can navigate keyboard-style menus.
+	 * The right stick remains dedicated to moving the on-screen cursor. */
 	{
 		static qboolean uiStickNav[4] = { qfalse, qfalse, qfalse, qfalse };
 		const int uiNavKeys[4] = { K_UPARROW, K_DOWNARROW, K_LEFTARROW, K_RIGHTARROW };
@@ -785,7 +784,7 @@ static void IN_GamepadMove( void )
 		}
 	}
 
-		// must defer translated axes until all real axes are processed
+	// must defer translated axes until all real axes are processed
 	// must be done this way to prevent a later mapped axis from zeroing out a previous one
 	if (in_joystickUseAnalog->integer)
 	{
