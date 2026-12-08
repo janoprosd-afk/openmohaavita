@@ -760,6 +760,36 @@ static void IN_GamepadMove( void )
 		}
 	}
 
+	/* In the Vita UI, the left stick should navigate keyboard-style menus.
+	 * Keep the right stick free for the cursor, and do not leak left-stick
+	 * movement/look axes into gameplay while the UI catcher is active. */
+	{
+		static qboolean uiStickNav[4] = { qfalse, qfalse, qfalse, qfalse };
+		const int uiNavKeys[4] = { K_UPARROW, K_DOWNARROW, K_LEFTARROW, K_RIGHTARROW };
+		qboolean uiActiveForNav = (Key_GetCatcher() & KEYCATCH_UI) != 0;
+		qboolean want[4] = { qfalse, qfalse, qfalse, qfalse };
+		if (uiActiveForNav) {
+			int lx = GP_AXIS(SDL_CONTROLLER_AXIS_LEFTX);
+			int ly = GP_AXIS(SDL_CONTROLLER_AXIS_LEFTY);
+			const int threshold = 16384;
+			want[0] = ly < -threshold;
+			want[1] = ly >  threshold;
+			want[2] = lx < -threshold;
+			want[3] = lx >  threshold;
+		}
+		for (i = 0; i < 4; i++) {
+			if (want[i] != uiStickNav[i]) {
+				Com_QueueEvent(in_eventTime, SE_KEY, uiNavKeys[i], want[i], 0, NULL);
+				uiStickNav[i] = want[i];
+			}
+		}
+	}
+
+	/* Do not send analog gameplay axes while navigating a UI. The normal
+	 * axis state is still updated below so closing the menu cannot leave
+	 * stale movement keys or produce a jump when returning to gameplay. */
+	qboolean uiActive = (Key_GetCatcher() & KEYCATCH_UI) != 0;
+
 	// must defer translated axes until all real axes are processed
 	// must be done this way to prevent a later mapped axis from zeroing out a previous one
 	if (in_joystickUseAnalog->integer)
@@ -834,19 +864,19 @@ static void IN_GamepadMove( void )
 			// keyups first so they get overridden by keydowns later
 
 			// positive to negative/neutral -> keyup
-			if (!posAnalog && posKey && oldAxis > 0 && axis <= 0)
+			if (!uiActive && !posAnalog && posKey && oldAxis > 0 && axis <= 0)
 				Com_QueueEvent(in_eventTime, SE_KEY, posKey, qfalse, 0, NULL);
 
 			// negative to positive/neutral -> keyup
-			if (!negAnalog && negKey && oldAxis < 0 && axis >= 0)
+			if (!uiActive && !negAnalog && negKey && oldAxis < 0 && axis >= 0)
 				Com_QueueEvent(in_eventTime, SE_KEY, negKey, qfalse, 0, NULL);
 
 			// negative/neutral to positive -> keydown
-			if (!posAnalog && posKey && oldAxis <= 0 && axis > 0)
+			if (!uiActive && !posAnalog && posKey && oldAxis <= 0 && axis > 0)
 				Com_QueueEvent(in_eventTime, SE_KEY, posKey, qtrue, 0, NULL);
 
 			// positive/neutral to negative -> keydown
-			if (!negAnalog && negKey && oldAxis >= 0 && axis < 0)
+			if (!uiActive && !negAnalog && negKey && oldAxis >= 0 && axis < 0)
 				Com_QueueEvent(in_eventTime, SE_KEY, negKey, qtrue, 0, NULL);
 
 			stick_state.oldaaxes[i] = axis;
@@ -858,7 +888,7 @@ static void IN_GamepadMove( void )
 	{
 		for (i = 0; i < MAX_JOYSTICK_AXIS; i++)
 		{
-			if (translatedAxesSet[i])
+			if (!uiActive && translatedAxesSet[i])
 				Com_QueueEvent(in_eventTime, SE_JOYSTICK_AXIS, i, translatedAxes[i], 0, NULL);
 		}
 	}
