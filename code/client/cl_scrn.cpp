@@ -746,6 +746,9 @@ text to the screen.
 */
 void SCR_UpdateScreen( void ) {
 	static qboolean screen_recursive;
+#ifdef __vita__
+	static unsigned int vita_screen_trace = 0;
+#endif
 
 	if ( !scr_initialized ) {
 		return;				// not initialized yet
@@ -757,14 +760,11 @@ void SCR_UpdateScreen( void ) {
 	}
 
 #ifdef __vita__
-	{
-		static unsigned int vita_screen_trace = 0;
-		if (vita_screen_trace < 3) {
-			fprintf(stdout, "[VITA frame-test] SCR_UpdateScreen enter #%u\\n", vita_screen_trace + 1);
-			fflush(stdout);
-		}
-		vita_screen_trace++;
+	if (vita_screen_trace < 3) {
+		fprintf(stdout, "[VITA frame-test] SCR_UpdateScreen enter #%u\\n", vita_screen_trace + 1);
+		fflush(stdout);
 	}
+	vita_screen_trace++;
 #endif
 
 	screen_recursive = qtrue;
