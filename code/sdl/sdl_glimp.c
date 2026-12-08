@@ -508,13 +508,14 @@ static int GLimp_SetMode(int mode, qboolean fullscreen, qboolean noborder, qbool
 	 * gives ~30 frames of headroom so vitaGL never blocks mid-frame. */
 	vglInitExtended( 4 * 1024 * 1024, 960, 544, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE );
 
-	/* Bridge the LiveArea startup.png onto our first GL frame so the
-	 * zoom-in animation flows straight into a static splash that stays
-	 * up until the engine begins rendering its menu / cinematic. */
-	{
-		extern void Vita_BootSplash_Show(void);
-		Vita_BootSplash_Show();
-	}
+	/* TEMPORARY BOOT DIAGNOSTIC:
+	 * The last boot.log line currently is "[splash] loaded ..., painting".
+	 * That message is printed immediately BEFORE Vita_BootSplash_Show()
+	 * starts issuing GL calls and vglSwapBuffers(). Skip the splash entirely
+	 * for one build so we can tell whether the crash is inside the splash
+	 * path or later in renderer initialization. Restore the splash after
+	 * the first successful boot. */
+	ri.Printf( PRINT_ALL, "[VITA boot-test] splash skipped; continuing renderer init\n" );
 
 	{ extern void Sys_VitaDumpMemSnapshot(const char *); Sys_VitaDumpMemSnapshot("T3 post-vglInit"); }
 
