@@ -785,12 +785,7 @@ static void IN_GamepadMove( void )
 		}
 	}
 
-	/* Do not send analog gameplay axes while navigating a UI. The normal
-	 * axis state is still updated below so closing the menu cannot leave
-	 * stale movement keys or produce a jump when returning to gameplay. */
-	qboolean uiActive = (Key_GetCatcher() & KEYCATCH_UI) != 0;
-
-	// must defer translated axes until all real axes are processed
+		// must defer translated axes until all real axes are processed
 	// must be done this way to prevent a later mapped axis from zeroing out a previous one
 	if (in_joystickUseAnalog->integer)
 	{
@@ -864,19 +859,19 @@ static void IN_GamepadMove( void )
 			// keyups first so they get overridden by keydowns later
 
 			// positive to negative/neutral -> keyup
-			if (!uiActive && !posAnalog && posKey && oldAxis > 0 && axis <= 0)
+			if (!posAnalog && posKey && oldAxis > 0 && axis <= 0)
 				Com_QueueEvent(in_eventTime, SE_KEY, posKey, qfalse, 0, NULL);
 
 			// negative to positive/neutral -> keyup
-			if (!uiActive && !negAnalog && negKey && oldAxis < 0 && axis >= 0)
+			if (!negAnalog && negKey && oldAxis < 0 && axis >= 0)
 				Com_QueueEvent(in_eventTime, SE_KEY, negKey, qfalse, 0, NULL);
 
 			// negative/neutral to positive -> keydown
-			if (!uiActive && !posAnalog && posKey && oldAxis <= 0 && axis > 0)
+			if (!posAnalog && posKey && oldAxis <= 0 && axis > 0)
 				Com_QueueEvent(in_eventTime, SE_KEY, posKey, qtrue, 0, NULL);
 
 			// positive/neutral to negative -> keydown
-			if (!uiActive && !negAnalog && negKey && oldAxis >= 0 && axis < 0)
+			if (!negAnalog && negKey && oldAxis >= 0 && axis < 0)
 				Com_QueueEvent(in_eventTime, SE_KEY, negKey, qtrue, 0, NULL);
 
 			stick_state.oldaaxes[i] = axis;
@@ -888,7 +883,7 @@ static void IN_GamepadMove( void )
 	{
 		for (i = 0; i < MAX_JOYSTICK_AXIS; i++)
 		{
-			if (!uiActive && translatedAxesSet[i])
+			if (translatedAxesSet[i])
 				Com_QueueEvent(in_eventTime, SE_JOYSTICK_AXIS, i, translatedAxes[i], 0, NULL);
 		}
 	}
