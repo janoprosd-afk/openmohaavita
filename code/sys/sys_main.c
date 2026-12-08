@@ -882,9 +882,21 @@ int main( int argc, char **argv )
 #endif
 
 	CON_Init( );
+#ifdef __vita__
+	fprintf(stdout, "[VITA trace] before Com_Init\\n"); fflush(stdout);
+#endif
 	Com_Init( commandLine );
+#ifdef __vita__
+	fprintf(stdout, "[VITA trace] after Com_Init\\n"); fflush(stdout);
+#endif
 	Sys_InitEx(); // Added in OPM
+#ifdef __vita__
+	fprintf(stdout, "[VITA trace] after Sys_InitEx\\n"); fflush(stdout);
+#endif
 	NET_Init( );
+#ifdef __vita__
+	fprintf(stdout, "[VITA trace] after NET_Init\\n"); fflush(stdout);
+#endif
 
 	signal( SIGILL, Sys_SigHandler );
 	signal( SIGFPE, Sys_SigHandler );
@@ -895,10 +907,30 @@ int main( int argc, char **argv )
 #ifdef __EMSCRIPTEN__
 	emscripten_set_main_loop( Com_Frame, 0, 1 );
 #else
+#ifdef __vita__
+	{
+		unsigned int vita_trace_frames = 0;
+		fprintf(stdout, "[VITA trace] entering main loop\\n"); fflush(stdout);
+		while( 1 )
+		{
+			if (vita_trace_frames < 3) {
+				fprintf(stdout, "[VITA trace] before Com_Frame %u\\n", vita_trace_frames + 1);
+				fflush(stdout);
+			}
+			Com_Frame( );
+			vita_trace_frames++;
+			if (vita_trace_frames <= 3) {
+				fprintf(stdout, "[VITA trace] after Com_Frame %u\\n", vita_trace_frames);
+				fflush(stdout);
+			}
+		}
+	}
+#else
 	while( 1 )
 	{
 		Com_Frame( );
 	}
+#endif
 #endif
 
 	return 0;
