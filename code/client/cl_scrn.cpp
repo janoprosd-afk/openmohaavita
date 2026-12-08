@@ -756,10 +756,27 @@ void SCR_UpdateScreen( void ) {
 		return;
 	}
 
+#ifdef __vita__
+	{
+		static unsigned int vita_screen_trace = 0;
+		if (vita_screen_trace < 3) {
+			fprintf(stdout, "[VITA frame-test] SCR_UpdateScreen enter #%u\\n", vita_screen_trace + 1);
+			fflush(stdout);
+		}
+		vita_screen_trace++;
+	}
+#endif
+
 	screen_recursive = qtrue;
 	
 	CL_StartHunkUsers(qfalse);
 	SCR_SimpleUpdateScreen();
+#ifdef __vita__
+	if (vita_screen_trace <= 3) {
+		fprintf(stdout, "[VITA frame-test] SCR_SimpleUpdateScreen returned #%u\\n", vita_screen_trace);
+		fflush(stdout);
+	}
+#endif
 
 	// set the fps value
 	if( fps->integer && clc.state == CA_ACTIVE ) {
