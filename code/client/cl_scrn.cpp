@@ -23,9 +23,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include "client.h"
 #include "cl_ui.h"
-#ifdef __vita__
-#include <stdio.h>
-#endif
 
 qboolean	scr_initialized;		// ready to draw
 stereoFrame_t	s_scr_stereoFrame;
@@ -701,44 +698,17 @@ UpdateStereoSide
 ==================
 */
 void UpdateStereoSide( stereoFrame_t s ) {
-#ifdef __vita__
-	static unsigned int vita_side_trace = 0;
-	const qboolean vita_trace = vita_side_trace < 3;
-	vita_side_trace++;
-	if( vita_trace ) {
-		fprintf(stdout, "[VITA frame-test] UpdateStereoSide before BeginFrame side=%d state=%d\\n", (int)s, (int)clc.state);
-		fflush(stdout);
-	}
-#endif
 	s_scr_stereoFrame = s;
 	re.BeginFrame( s );
-#ifdef __vita__
-	if( vita_trace ) {
-		fprintf(stdout, "[VITA frame-test] UpdateStereoSide after BeginFrame\\n");
-		fflush(stdout);
-	}
-#endif
 	if( clc.state == CA_CINEMATIC ) {
 		SCR_DrawCinematic();
-#ifdef __vita__
-		if( vita_trace ) {
-			fprintf(stdout, "[VITA frame-test] UpdateStereoSide after SCR_DrawCinematic\\n");
-			fflush(stdout);
-		}
-#endif
 	}
-#ifdef __vita__
-	if( vita_trace ) {
-		fprintf(stdout, "[VITA frame-test] UpdateStereoSide before UI_Update\\n");
-		fflush(stdout);
-	}
-#endif
 	UI_Update();
+
 #ifdef __vita__
-	if( vita_trace ) {
-		fprintf(stdout, "[VITA frame-test] UpdateStereoSide after UI_Update\\n");
-		fflush(stdout);
-	}
+	// All gameplay and HUD widgets have submitted their draws for this frame.
+	extern void CL_VitaAimDebugDraw( void );
+	CL_VitaAimDebugDraw();
 #endif
 
 #ifdef __SWITCH__
@@ -755,15 +725,6 @@ SCR_SimpleUpdateScreen
 ==================
 */
 void SCR_SimpleUpdateScreen( void ) {
-#ifdef __vita__
-	static unsigned int vita_endframe_trace = 0;
-	const qboolean vita_trace = vita_endframe_trace < 3;
-	vita_endframe_trace++;
-	if( vita_trace ) {
-		fprintf(stdout, "[VITA frame-test] SCR_SimpleUpdateScreen before UpdateStereoSide stereo=%d\\n", (int)cls.glconfig.stereoEnabled);
-		fflush(stdout);
-	}
-#endif
 	// if running in stereo, we need to draw the frame twice
 	if( cls.glconfig.stereoEnabled ) {
 		UpdateStereoSide( STEREO_LEFT );
@@ -772,12 +733,6 @@ void SCR_SimpleUpdateScreen( void ) {
 	else {
 		UpdateStereoSide( STEREO_CENTER );
 	}
-#ifdef __vita__
-	if( vita_trace ) {
-		fprintf(stdout, "[VITA frame-test] SCR_SimpleUpdateScreen before EndFrame\\n");
-		fflush(stdout);
-	}
-#endif
 
 	if( com_speeds->integer ) {
 		re.EndFrame( &time_frontend, &time_backend );
@@ -785,12 +740,6 @@ void SCR_SimpleUpdateScreen( void ) {
 	else {
 		re.EndFrame( NULL, NULL );
 	}
-#ifdef __vita__
-	if( vita_trace ) {
-		fprintf(stdout, "[VITA frame-test] SCR_SimpleUpdateScreen after EndFrame\\n");
-		fflush(stdout);
-	}
-#endif
 }
 
 /*
@@ -803,9 +752,6 @@ text to the screen.
 */
 void SCR_UpdateScreen( void ) {
 	static qboolean screen_recursive;
-#ifdef __vita__
-	static unsigned int vita_screen_trace = 0;
-#endif
 
 	if ( !scr_initialized ) {
 		return;				// not initialized yet
@@ -816,24 +762,10 @@ void SCR_UpdateScreen( void ) {
 		return;
 	}
 
-#ifdef __vita__
-	if (vita_screen_trace < 3) {
-		fprintf(stdout, "[VITA frame-test] SCR_UpdateScreen enter #%u\\n", vita_screen_trace + 1);
-		fflush(stdout);
-	}
-	vita_screen_trace++;
-#endif
-
 	screen_recursive = qtrue;
 	
 	CL_StartHunkUsers(qfalse);
 	SCR_SimpleUpdateScreen();
-#ifdef __vita__
-	if (vita_screen_trace <= 3) {
-		fprintf(stdout, "[VITA frame-test] SCR_SimpleUpdateScreen returned #%u\\n", vita_screen_trace);
-		fflush(stdout);
-	}
-#endif
 
 	// set the fps value
 	if( fps->integer && clc.state == CA_ACTIVE ) {
