@@ -3102,7 +3102,7 @@ spawnthing_t *ClientGameCommandManager::InitializeSpawnthing(spawnthing_t *sp)
     sp->cgd.lightType          = 0;
     sp->cgd.collisionmask      = MASK_AUTOCALCLIFE;
     sp->cgd.parent             = -1;
-    sp->cgd.SetTiki(nullptr);
+    sp->cgd.tiki               = nullptr;
     sp->cgd.lightstyle         = -1;
     sp->cgd.physicsRate        = cg_effect_physicsrate->integer;
     sp->cgd.shadername         = "beamshader";
@@ -3324,7 +3324,7 @@ void ClientGameCommandManager::BeginTagEmitter(Event *ev)
         );
     }
 
-    m_spawnthing->cgd.SetTiki(current_tiki);
+    m_spawnthing->cgd.tiki = current_tiki;
 }
 
 //===============
@@ -3369,7 +3369,7 @@ void ClientGameCommandManager::BeginTagBeamEmitter(Event *ev)
         }
     }
 
-    m_spawnthing->cgd.SetTiki(current_tiki);
+    m_spawnthing->cgd.tiki = current_tiki;
 }
 
 //===============
@@ -3407,7 +3407,7 @@ void ClientGameCommandManager::BeginOriginEmitter(Event *ev)
         );
     }
 
-    m_spawnthing->cgd.SetTiki(current_tiki);
+    m_spawnthing->cgd.tiki = current_tiki;
 }
 
 //===============
@@ -3444,7 +3444,7 @@ void ClientGameCommandManager::BeginOriginBeamEmitter(Event *ev)
         );
     }
 
-    m_spawnthing->cgd.SetTiki(current_tiki);
+    m_spawnthing->cgd.tiki = current_tiki;
     m_spawnthing->cgd.flags |= T_BEAMTHING;
 }
 
@@ -3513,7 +3513,7 @@ void ClientGameCommandManager::BeginTagSpawnLinked(Event *ev)
     m_spawnthing           = CreateNewEmitter();
     m_spawnthing->tagnum   = tagnum;
     m_spawnthing->entnum   = current_entity->entityNumber;
-    m_spawnthing->cgd.SetTiki(current_tiki);
+    m_spawnthing->cgd.tiki = current_tiki;
     m_spawnthing->cgd.flags |= T_WAVE;
     m_spawnthing->cgd.origin = current_entity->origin;
 
@@ -5136,6 +5136,43 @@ void ClientGameCommandManager::RestartAllEmitters(void)
 //===============
 // CG_RestartCommandManager
 //===============
+/*
+Deletes every emitter (spawnthing) and temp model. On desktop the cgame module is
+reloaded per level, which does this implicitly; on consoles it stays loaded, so the
+emitters kept the previous level's model names/tiki pointers. Archiving them (the
+level save, CG_SaveStateToBuffer) data-aborted in str::operator= on a freed model name,
+which is why level saves were disabled on the Vita.
+*/
+void ClientGameCommandManager::FreeAllEmitters()
+{
+    int i;
+
+    FreeAllTempModels();
+
+    for (i = m_emitters.NumObjects(); i > 0; i--) {
+        delete m_emitters.ObjectAt(i);
+    }
+    m_emitters.ClearObjectList();
+    m_spawnthing = NULL;
+
+    // The level save archives EVERY temp model slot (free ones too) and the local
+    // emitter, dereferencing their tiki pointers for the model name. Free slots keep
+    // the previous level's pointers, whose models are gone by now (the checkpoint
+    // save crash in m1l2b, CG_SaveStateToBuffer -> cg_common_data::ArchiveToMemory).
+    for (i = 0; i < MAX_TEMPMODELS; i++) {
+        m_tempmodels[i].cgd.tiki     = NULL;
+        m_tempmodels[i].ent.tiki     = NULL;
+        m_tempmodels[i].lastEnt.tiki = NULL;
+        m_tempmodels[i].m_spawnthing = NULL;
+    }
+    m_localemitter.cgd.tiki = NULL;
+}
+
+void CG_ShutdownCommandManager()
+{
+    commandManager.FreeAllEmitters();
+}
+
 void CG_RestartCommandManager()
 {
     commandManager.FreeAllTempModels();
@@ -5481,6 +5518,19 @@ void CG_RemoveClientEntity(int number, dtiki_t *tiki, centity_t *cent)
 //=================
 // CG_Command_ProcessFile
 //=================
+// Q_strncpyz without the zero padding of strncpy: the token buffer below is 1 KB and a
+// file like ubersound.scr has tens of thousands of tokens (7% of a level load on the Vita).
+static void CG_CopyToken(char *dest, const char *src, size_t destsize)
+{
+    size_t len = strlen(src);
+
+    if (len >= destsize) {
+        len = destsize - 1;
+    }
+    memcpy(dest, src, len);
+    dest[len] = 0;
+}
+
 qboolean CG_Command_ProcessFile(const char *filename, qboolean quiet, dtiki_t *curTiki)
 {
     char       *buffer;
@@ -5509,7 +5559,7 @@ qboolean CG_Command_ProcessFile(const char *filename, qboolean quiet, dtiki_t *c
         Event *ev;
 
         // grab each line as we go
-        Q_strncpyz(com_token, COM_ParseExt(&buffer, qtrue), sizeof(com_token));
+        CG_CopyToken(com_token, COM_ParseExt(&buffer, qtrue), sizeof(com_token));
         if (!com_token[0]) {
             break;
         }
@@ -5517,7 +5567,7 @@ qboolean CG_Command_ProcessFile(const char *filename, qboolean quiet, dtiki_t *c
         if (!Q_stricmp(com_token, "end") || !Q_stricmp(com_token, "server")) {
             // skip the line
             while (1) {
-                Q_strncpyz(com_token, COM_ParseExt(&buffer, qfalse), sizeof(com_token));
+                CG_CopyToken(com_token, COM_ParseExt(&buffer, qfalse), sizeof(com_token));
                 if (!com_token[0]) {
                     break;
                 }
@@ -5530,7 +5580,7 @@ qboolean CG_Command_ProcessFile(const char *filename, qboolean quiet, dtiki_t *c
 
         // get the rest of the line
         while (1) {
-            Q_strncpyz(com_token, COM_ParseExt(&buffer, qfalse), sizeof(com_token));
+            CG_CopyToken(com_token, COM_ParseExt(&buffer, qfalse), sizeof(com_token));
             if (!com_token[0]) {
                 break;
             }
@@ -6209,35 +6259,6 @@ void ctempmodel_t::ArchiveToMemory(MemArchiver& archiver)
     CG_ArchiveRefEntity(archiver, &lastEnt);
     CG_ArchiveRefEntity(archiver, &ent);
 
-#ifdef __vita__
-    // Early Vita saves can contain a valid archived render-model handle but no
-    // cg_common_data TIKI name. Recover the shared TIKI before AddTempModels()
-    // copies cgd.tiki back onto the render entity.
-    if (archiver.IsReading() && !cgd.tiki) {
-        dtiki_t *restoredTiki = ent.tiki ? ent.tiki : lastEnt.tiki;
-
-        if (!restoredTiki) {
-            qhandle_t handle = ent.hModel ? ent.hModel : lastEnt.hModel;
-            if (handle) {
-                restoredTiki = cgi.R_Model_GetHandle(handle);
-            }
-        }
-
-        if (!restoredTiki && modelname.length()) {
-            qhandle_t handle = cgi.R_RegisterModel(modelname.c_str());
-            if (handle) {
-                restoredTiki = cgi.R_Model_GetHandle(handle);
-            }
-        }
-
-        if (restoredTiki) {
-            cgd.SetTiki(restoredTiki);
-            ent.tiki     = restoredTiki;
-            lastEnt.tiki = restoredTiki;
-        }
-    }
-#endif
-
     archiver.ArchiveInteger(&number);
     archiver.ArchiveTime(&lastAnimTime);
     archiver.ArchiveTime(&lastPhysicsTime);
@@ -6293,18 +6314,6 @@ void emitterthing_t::ArchiveToMemory(MemArchiver& archiver)
     archiver.ArchiveBoolean(&startoff);
 }
 
-void cg_common_data::SetTiki(dtiki_t *newTiki)
-{
-    tiki = newTiki;
-#ifdef __vita__
-    if (newTiki) {
-        tikiName = newTiki->name;
-    } else {
-        tikiName = "";
-    }
-#endif
-}
-
 void cg_common_data::ArchiveToMemory(MemArchiver& archiver)
 {
     archiver.ArchiveInteger(&life);
@@ -6336,20 +6345,7 @@ void cg_common_data::ArchiveToMemory(MemArchiver& archiver)
     archiver.ArchiveInteger(&flags);
     archiver.ArchiveInteger(&flags2);
 
-#ifdef __vita__
-    // Never dereference a renderer-owned TIKI during a save. The renderer may
-    // have recycled it even though this transient effect is still present.
-    archiver.ArchiveString(&tikiName);
-    if (archiver.IsReading()) {
-        if (tikiName.length()) {
-            tiki = cgi.R_Model_GetHandle(cgi.R_RegisterModel(tikiName.c_str()));
-        } else {
-            tiki = NULL;
-        }
-    }
-#else
     CG_ArchiveTikiPointer(archiver, &tiki);
-#endif
 
     archiver.ArchiveInteger(&swarmfreq);
     archiver.ArchiveFloat(&swarmmaxspeed);
@@ -6457,14 +6453,7 @@ void ClientGameCommandManager::ResetPendingEvents()
     while (event != &EffectsEventQueue) {
         tmp = event->next;
 
-        // Remove the node before destroying its Event. Event destruction can
-        // invoke listener cleanup, which must never observe this node again.
-        LL_Remove(event, next, prev);
-
-        Event *queuedEvent = event->event;
-        event->event = NULL;
-
-        delete queuedEvent;
+        delete event->event;
         delete event;
 
         event = tmp;
