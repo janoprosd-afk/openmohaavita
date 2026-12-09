@@ -799,21 +799,6 @@ void CL_JoystickMove( usercmd_t *cmd ) {
 	float up      = j_up->value      * cl.joystickAxis[j_up_axis->integer];
 
 #if defined(__vita__) || defined(__SWITCH__)
-	/* Preserve the fork's independent hip-fire / aiming sensitivity controls. */
-	{
-		static cvar_t *vita_hip_sens = NULL;
-		static cvar_t *vita_aim_sens = NULL;
-		if (!vita_hip_sens) vita_hip_sens = Cvar_Get("vita_hip_sens", "10", CVAR_ARCHIVE);
-		if (!vita_aim_sens) vita_aim_sens = Cvar_Get("vita_aim_sens", "5", CVAR_ARCHIVE);
-		float lookScale = (cl.snap.ps.stats[STAT_INZOOM] != 0)
-			? vita_aim_sens->integer * 0.1f
-			: vita_hip_sens->integer * 0.1f;
-		yaw   *= lookScale;
-		pitch *= lookScale;
-	}
-#endif
-
-#if defined(__vita__) || defined(__SWITCH__)
 	/* Vita/Switch: separate look-sensitivity multipliers for hip-fire vs
 	 * aiming (iron sights / zoom). Stored as integers 0..10 = 0.0x..1.0x so
 	 * the in-game perf menu can cycle them; CVAR_ARCHIVE so they persist.
