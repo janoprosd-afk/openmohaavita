@@ -144,11 +144,30 @@ void R_IssueRenderCommands( qboolean runPerformanceCounters ) {
 	// clear it out, in case this is a sync and not a buffer flip
 	cmdList->used = 0;
 
+	if ( runPerformanceCounters && R_SmpActive() ) {
+		// End of frame: the render thread draws it while the front end fills the
+		// other buffer (RE_EndFrame flips). Counters are the previous frame's.
+		if ( !r_skipBackEnd->integer ) {
+			R_SmpHandoff( cmdList->cmds );
+		}
+		R_PerformanceCounters();
+#ifdef __vita__
+		VitaPerf_PrintMaybe();
+#endif
+		return;
+	}
+
+	// Mid-frame flush (registration, cinematics, debug draws...), or single-threaded:
+	// the render thread must be idle before GL runs here.
+	R_SyncRenderThread();
+
 	// actually start the commands going FIRST so the final-frame
 	// flush (RC_DRAW_SURFS for the scene + RC_SWAP_BUFFERS) is
 	// reflected in the counters before we print + reset them.
 	if ( !r_skipBackEnd->integer ) {
 		// let it start on the new batch
+		backEnd.data = backEndData;
+		backEnd.smpFrame = tr.smpFrame;
 		RB_ExecuteRenderCommands( cmdList->cmds );
 	}
 
@@ -169,10 +188,19 @@ Issue any pending commands and wait for them to complete.
 ====================
 */
 void R_IssuePendingRenderCommands( void ) {
+#ifdef __vita__
+	extern void *r_smpSyncCaller;
+#endif
 	if ( !tr.registered ) {
 		return;
 	}
+#ifdef __vita__
+	r_smpSyncCaller = __builtin_return_address(0);
+#endif
 	R_IssueRenderCommands( qfalse );
+#ifdef __vita__
+	r_smpSyncCaller = NULL;
+#endif
 }
 
 /*
@@ -222,6 +250,10 @@ R_AddDrawSurfCmd
 =============
 */
 void	R_AddDrawSurfCmd( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+#ifdef R_QUEUE_2D
+	// This view's dynamic-light lightmap block goes first in the queue.
+	R_UploadDlights();
+#endif
 	drawSurfsCommand_t	*cmd;
 
 	cmd = R_GetCommandBuffer( sizeof( *cmd ) );
@@ -235,6 +267,9 @@ void	R_AddDrawSurfCmd( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 
 	cmd->refdef = tr.refdef;
 	cmd->viewParms = tr.viewParms;
+	R_SaveFrontViewLights();
+	cmd->viewParms.clearToFog = (tr.viewParms.farplane_distance && !tr.skyRendered && !tr.portalRendered) || tr.farclip;
+	cmd->viewParms.farclip = tr.farclip;
 }
 
 
@@ -379,7 +414,9 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 	if ( !tr.registered ) {
 		return;
 	}
-	glState.finishCalled = qfalse;
+#ifndef __vita__
+	glState.finishCalled = qfalse;	// the Vita resets it in RB_SwapBuffers (backend-owned)
+#endif
 
 	tr.frameCount++;
 	tr.frameSceneNum = 0;
@@ -442,8 +479,9 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
 		R_SetColorMappings();
 	}
 
-	// check for errors
-	if ( !r_ignoreGLErrors->integer )
+	// check for errors (not with the render thread: it would wait for the frame in
+	// flight every frame, serializing the two threads)
+	if ( !r_ignoreGLErrors->integer && !R_SmpActive() )
 	{
 		int	err;
 
@@ -561,6 +599,9 @@ void RE_EndFrame( int *frontEndMsec, int *backEndMsec ) {
 
 	R_IssueRenderCommands( qtrue );
 
+	// Flip to the other frame's data for the next front end frame.
+	tr.smpFrame ^= 1;
+	backEndData = backEndDataFrames[tr.smpFrame];
 	R_InitNextFrame();
 
 	if ( frontEndMsec ) {
