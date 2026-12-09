@@ -323,6 +323,7 @@ function(package_vita_vpk)
     # doesn't depend on stack-unwinding (an unhandled C++ exception
     # would terminate the process anyway on a constrained device).
     add_custom_command(TARGET ${CLIENT_BINARY} POST_BUILD
+        BYPRODUCTS ${VELF_FILE} ${EBOOT_FILE} ${SFO_FILE}
         COMMAND ${CMAKE_STRIP} -g ${ELF_FILE}
         COMMAND ${VITA_ELF_CREATE} ${ELF_FILE} ${VELF_FILE}
         COMMAND ${VITA_MAKE_FSELF} -s ${VELF_FILE} ${EBOOT_FILE}
