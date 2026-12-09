@@ -23,6 +23,12 @@ jobs:
         packages: flex bison ninja-build cmake clang libsdl2-dev libopenal-dev
         version: "${{ runner.os }}-${{ runner.arch }}-unittest-v1"
 
+    # Ensure packages are installed even if the apt cache action restores an incomplete cache.
+    - name: Ensure native build dependencies are installed
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y flex bison ninja-build cmake clang libsdl2-dev libopenal-dev pkg-config
+
     - uses: actions/checkout@v4
       with:
         path: 'source'
