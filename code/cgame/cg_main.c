@@ -779,11 +779,16 @@ Called before every level change or subsystem restart
 */
 void CG_Shutdown(void)
 {
-    // The Vita keeps the cgame module resident across level transitions while
-    // the engine releases its cgame heap. Drain temp models and delayed effect
-    // events before that happens so the next server restart cannot walk stale
-    // Event pointers left in EffectsEventQueue.
+    // Free queued effect events and temp models while the event system is still alive.
+    // The command manager is static, and on consoles the cgame module now stays loaded
+    // across level changes, so otherwise the queue keeps Events that L_ShutdownEvents
+    // frees, and the next CG_Init's CG_RestartCommandManager deletes them again
+    // (m1l1 -> m1l2a door crash).
     CG_RestartCommandManager();
+    // Same for the special effects' Events (bullet impacts...): see UnloadEffects.
+    CG_ShutdownSpecialEffectsManager();
+    // And the emitters, which reference this level's models (see FreeAllEmitters).
+    CG_ShutdownCommandManager();
 
     L_ShutdownEvents();
     // Shutdown radar
