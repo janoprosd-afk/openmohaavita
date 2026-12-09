@@ -21,11 +21,14 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/sysmodule.h>
 #include <psp2/io/stat.h>
+#include <psp2/io/fcntl.h>
 #include <psp2/touch.h>
 #include <psp2/power.h>
 #include <psp2/appmgr.h>
 #include <psp2/apputil.h>
+#include <psp2/display.h>
 #include <malloc.h>
+#include <png.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,9 +87,113 @@ SceSize sceUserMainThreadStackSize = 8 * 1024 * 1024;
 void Sys_VitaDumpMemSnapshot(const char *who);
 void Sys_VitaDumpMemAndAbort(const char *who, int size, int tag);
 
+#define VITA_CLOCK_PROBE_ITERS 50000000
+
+/* Time a chain of dependent adds (one ALU op per cycle on the Cortex-A9, the loop
+ * branch dual-issues), unrolled 10x. Returns microseconds. */
+static int Sys_VitaClockProbe(void)
+{
+    unsigned int x = 1;
+    int          i;
+    const SceUInt64 t0 = sceKernelGetProcessTimeWide();
+    for (i = 0; i < VITA_CLOCK_PROBE_ITERS / 10; i++) {
+        __asm__ volatile(
+            "add %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\t"
+            "add %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\tadd %0, %0, #1\n\t"
+            : "+r"(x));
+    }
+    return (int)(sceKernelGetProcessTimeWide() - t0);
+}
+
+/* vita-elf-create needs ~5 KB free between the end of the code segment and the data
+ * segment, which the linker puts at the next 64 KB boundary. When the code happens to
+ * end just before a boundary the eboot fails to build ("Cannot allocate N bytes for
+ * SCE data at end of segment 0; segment 1 overlaps"). This read-only block moves the
+ * end of the code past that boundary; resize it if the error ever comes back. */
+__attribute__((used)) const unsigned char g_vitaSegmentPad[24 * 1024] = { 1 };
+
+/* ---- boot picture ------------------------------------------------------------
+ * The Vita shows sce_sys/pic0.png from the bubble tap until the app sets a display
+ * buffer; from then the screen would stay black until vitaGL starts (module preload,
+ * clocks, memory set-up). The same picture is put in a plain CDRAM display buffer as
+ * the very first thing, and released once vitaGL has shown its own frames
+ * (Vita_BootSplash_Show, which then shows the loading picture). */
+#define BOOT_PIC_W    960
+#define BOOT_PIC_H    544
+#define BOOT_FB_SIZE  0x200000u /* 960 x 544 x 4, rounded up to the CDRAM granularity */
+
+static SceUID s_bootPicBlock = -1;
+static void  *s_bootPicBase;
+
+static void Sys_VitaBootPicture_Show(void)
+{
+    png_image image;
+    void     *base = NULL;
+    SceUID    block;
+
+    block = sceKernelAllocMemBlock("boot_picture", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, BOOT_FB_SIZE, NULL);
+    if (block < 0 || sceKernelGetMemBlockBase(block, &base) < 0) {
+        if (block >= 0) sceKernelFreeMemBlock(block);
+        return;
+    }
+    /* black when a VPK was built without the game's art */
+    memset(base, 0, BOOT_FB_SIZE);
+    memset(&image, 0, sizeof(image));
+    image.version = PNG_IMAGE_VERSION;
+    if (png_image_begin_read_from_file(&image, "app0:sce_sys/pic0.png")) {
+        if (image.width == BOOT_PIC_W && image.height == BOOT_PIC_H) {
+            image.format = PNG_FORMAT_RGBA; /* R first in memory: the display's A8B8G8R8 */
+            if (!png_image_finish_read(&image, NULL, base, BOOT_PIC_W * 4, NULL)) {
+                memset(base, 0, BOOT_FB_SIZE);
+            }
+        }
+        png_image_free(&image);
+    }
+    for (int i = 0; i < BOOT_PIC_W * BOOT_PIC_H; i++) {
+        ((unsigned int *)base)[i] |= 0xFF000000u; /* opaque */
+    }
+    {
+        SceDisplayFrameBuf fb;
+        memset(&fb, 0, sizeof(fb));
+        fb.size        = sizeof(fb);
+        fb.base        = base;
+        fb.pitch       = BOOT_PIC_W;
+        fb.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
+        fb.width       = BOOT_PIC_W;
+        fb.height      = BOOT_PIC_H;
+        if (sceDisplaySetFrameBuf(&fb, SCE_DISPLAY_SETBUF_NEXTFRAME) < 0) {
+            sceKernelFreeMemBlock(block);
+            return;
+        }
+    }
+    s_bootPicBlock = block;
+    s_bootPicBase  = base;
+}
+
+/* Called once vitaGL's own frames are on screen. */
+void Sys_VitaBootPicture_Release(void)
+{
+    if (s_bootPicBlock >= 0) {
+        sceKernelFreeMemBlock(s_bootPicBlock);
+        s_bootPicBlock = -1;
+        s_bootPicBase  = NULL;
+    }
+}
+
 void Sys_PlatformInit(void)
 {
+    Sys_VitaBootPicture_Show();
+
     sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
+
+    /* New version check, over the boot picture, before anything plays (Vita settings >
+     * System > Check for updates; code/sys/vita_bootui.c). */
+    {
+        extern void Sys_VitaBootUpdateCheck(unsigned int *framebuffer);
+        extern void Sys_VitaBootChooseGame(unsigned int *framebuffer);
+        Sys_VitaBootUpdateCheck((unsigned int *)s_bootPicBase);
+        Sys_VitaBootChooseGame((unsigned int *)s_bootPicBase); /* Allied Assault or an expansion */
+    }
 
     sceIoMkdir("ux0:data", 0777);
     sceIoMkdir(VITA_DATA_ROOT, 0777);
@@ -95,8 +202,8 @@ void Sys_PlatformInit(void)
     /* Start touch sampling on both pads. SDL2-Vita exposes the touch
      * devices (SDL_GetNumTouchDevices returned 2 in our boot.log) but its
      * own pump doesn't call sceTouchPeek, so no FINGER/MOUSEMOTION events
-     * ever fire from finger taps. We poll the hardware ourselves from
-     * sdl_input.c::IN_VitaPollTouch and synthesise SDL mouse events. */
+     * ever fire from finger taps. sdl_input.c polls the front panel for
+     * relative gameplay aiming. */
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK,  SCE_TOUCH_SAMPLING_STATE_START);
 
@@ -106,10 +213,42 @@ void Sys_PlatformInit(void)
      * share one FILE * and one offset. Two FILE *s over the same path
      * would stomp each other's offsets and we'd lose data. */
     freopen(VITA_BOOT_LOG, "w", stdout);
-    setvbuf(stdout, NULL, _IOLBF, 0);
+    /* Block buffered: line buffering wrote every line (a few thousand per level load)
+     * to the memory card on its own. CON_Print flushes at most every half second, so a
+     * crash loses at most that much of the log. */
+    {
+        static char logBuf[32 * 1024];
+        setvbuf(stdout, logBuf, _IOFBF, sizeof(logBuf));
+    }
     stderr = stdout;
 
     fprintf(stdout, "=== OpenMoHAA Vita boot.log ===\n");
+
+    /* Ask for the max clocks an app may request (444/222/222/166). Games start at
+     * 333 CPU / 111 GPU, and a PSVshell overclock turned out not to be applied to this
+     * title (VITA-CLOCK logged arm=333 gpu=111 while the user had 500/222/166 set).
+     * Only raise: a higher PSVshell clock (e.g. ARM 500) is left alone. */
+    /* scePowerGet* reports the clock the app is configured for; an overclock plugin
+     * (PSVshell) can run the core at a different real speed. Time a fixed dependent
+     * integer loop before and after our request to see what actually changed. */
+    fprintf(stdout, "[clock] loop before: %d us\n", Sys_VitaClockProbe());
+    fprintf(stdout, "[clock] before: arm=%d gpu=%d bus=%d xbar=%d MHz\n",
+        scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency(),
+        scePowerGetBusClockFrequency(), scePowerGetGpuXbarClockFrequency());
+    if (scePowerGetArmClockFrequency() < 444)     scePowerSetArmClockFrequency(444);
+    if (scePowerGetBusClockFrequency() < 222)     scePowerSetBusClockFrequency(222);
+    if (scePowerGetGpuClockFrequency() < 222)     scePowerSetGpuClockFrequency(222);
+    if (scePowerGetGpuXbarClockFrequency() < 166) scePowerSetGpuXbarClockFrequency(166);
+    fprintf(stdout, "[clock] after:  arm=%d gpu=%d bus=%d xbar=%d MHz\n",
+        scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency(),
+        scePowerGetBusClockFrequency(), scePowerGetGpuXbarClockFrequency());
+    {
+        const int us = Sys_VitaClockProbe();
+        /* The loop is VITA_CLOCK_PROBE_ITERS dependent single-cycle ALU ops, so
+         * iterations per microsecond ~= effective MHz of the core running it. */
+        fprintf(stdout, "[clock] loop after:  %d us (~%d MHz effective)\n", us,
+            us > 0 ? (int)(VITA_CLOCK_PROBE_ITERS / us) : 0);
+    }
     fflush(stdout);
 
     /* Snapshot memory state at three critical points so we can see how
@@ -182,6 +321,9 @@ void Sys_VitaDumpMemAndAbort(const char *who, int size, int tag)
 
 void Sys_PlatformExit(void)
 {
+    /* boot.log is block-buffered: without this the reason for the exit (Sys_Error,
+     * a fatal Com_Error) never reached the memory card. */
+    fflush(NULL);
     sceKernelExitProcess(0);
 }
 
@@ -190,3 +332,4 @@ void Sys_PlatformExit(void)
  * signature drift with qcommon.h. */
 
 #endif /* __vita__ */
+
