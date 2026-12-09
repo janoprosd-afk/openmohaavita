@@ -53,6 +53,12 @@ jobs:
           "$VITASDK/bin/arm-vita-eabi-gcc" -c /tmp/librt_stub.c -o /tmp/librt_stub.o
           "$VITASDK/bin/arm-vita-eabi-ar" rcs "$VITASDK/arm-vita-eabi/lib/librt.a" /tmp/librt_stub.o
 
+      - name: Rebuild Vita-specific vitaGL and libmad
+        shell: bash
+        run: |
+          export VITASDK="$HOME/vitasdk"
+          bash misc/vita/sdk_libs.sh
+
       - name: Configure
         shell: bash
         run: |
