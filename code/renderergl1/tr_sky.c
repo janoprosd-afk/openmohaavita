@@ -301,7 +301,7 @@ CLOUD VERTEX GENERATION
 **
 ** Parms: s, t range from -1 to 1
 */
-static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXYZ )
+static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXYZ, float zFar )
 {
 	// 1 = s, 2 = t, 3 = 2048
 	static int	st_to_vec[6][3] =
@@ -320,7 +320,7 @@ static void MakeSkyVec( float s, float t, int axis, float outSt[2], vec3_t outXY
 	int			j, k;
 	float	boxSize;
 
-	boxSize = backEnd.viewParms.zFar / 1.75;		// div sqrt(3)
+	boxSize = zFar / 1.75;		// div sqrt(3)
 	b[0] = s*boxSize;
 	b[1] = t*boxSize;
 	b[2] = boxSize;
@@ -377,49 +377,45 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 {
 	int s, t;
 
+	GL_Bind( image );
+
 #ifdef __vita__
-	/*
-	 * vitaGL's legacy immediate-mode pool corrupts this path on real
-	 * hardware.  The established Vita id Tech 3 ports submit each sky
-	 * row as a client-array triangle strip instead.
-	 */
-	vec3_t skyVertices[2 * (SKY_SUBDIVISIONS + 1)];
-	vec2_t skyTexCoords[2 * (SKY_SUBDIVISIONS + 1)];
-
-	GL_SelectTexture( 0 );
-	GL_Bind( image );
-	qglDisableClientState( GL_COLOR_ARRAY );
-	qglEnableClientState( GL_VERTEX_ARRAY );
-	qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
-
-	for ( t = mins[1] + HALF_SKY_SUBDIVISIONS;
-	      t < maxs[1] + HALF_SKY_SUBDIVISIONS; t++ )
+	/* One indexed draw over the side's grid instead of immediate mode: vitaGL takes each
+	 * glVertex3fv/glTexCoord2fv as a call with its own copy, a seventh of the render
+	 * thread at the m3l1 beach (Vita3K profile). The generic stage iterator that draws
+	 * next sets its own client arrays again. */
 	{
-		int numVertexes = 0;
+		static unsigned short idx[SKY_SUBDIVISIONS * SKY_SUBDIVISIONS * 6];
+		int                   n = 0;
 
-		for ( s = mins[0] + HALF_SKY_SUBDIVISIONS;
-		      s <= maxs[0] + HALF_SKY_SUBDIVISIONS; s++ )
+		for ( t = mins[1]+HALF_SKY_SUBDIVISIONS; t < maxs[1]+HALF_SKY_SUBDIVISIONS; t++ )
 		{
-			Com_Memcpy( skyTexCoords[numVertexes],
-			            s_skyTexCoords[t][s], sizeof( vec2_t ) );
-			VectorCopy( s_skyPoints[t][s], skyVertices[numVertexes] );
-			numVertexes++;
+			for ( s = mins[0]+HALF_SKY_SUBDIVISIONS; s < maxs[0]+HALF_SKY_SUBDIVISIONS; s++ )
+			{
+				const unsigned short a = t * ( SKY_SUBDIVISIONS + 1 ) + s;
+				const unsigned short b = a + SKY_SUBDIVISIONS + 1;	/* the next row */
 
-			Com_Memcpy( skyTexCoords[numVertexes],
-			            s_skyTexCoords[t + 1][s], sizeof( vec2_t ) );
-			VectorCopy( s_skyPoints[t + 1][s], skyVertices[numVertexes] );
-			numVertexes++;
+				/* the strip's (t,s) (t+1,s) (t,s+1) (t+1,s+1), same winding */
+				idx[n++] = a;
+				idx[n++] = b;
+				idx[n++] = a + 1;
+				idx[n++] = a + 1;
+				idx[n++] = b;
+				idx[n++] = b + 1;
+			}
 		}
-
-		qglTexCoordPointer( 2, GL_FLOAT, 0, skyTexCoords );
-		qglVertexPointer( 3, GL_FLOAT, 0, skyVertices );
-		qglDrawArrays( GL_TRIANGLE_STRIP, 0, numVertexes );
+		if ( !n ) {
+			return;
+		}
+		qglDisableClientState( GL_COLOR_ARRAY );
+		qglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+		qglTexCoordPointer( 2, GL_FLOAT, 0, s_skyTexCoords );
+		qglEnableClientState( GL_VERTEX_ARRAY );
+		qglVertexPointer( 3, GL_FLOAT, 0, s_skyPoints );
+		qglDrawElements( GL_TRIANGLES, n, GL_UNSIGNED_SHORT, idx );
+		return;
 	}
-
-	/* Match the renderer's normal fixed-function client-state baseline. */
-	qglEnableClientState( GL_COLOR_ARRAY );
-#else
-	GL_Bind( image );
+#endif
 
 	for ( t = mins[1]+HALF_SKY_SUBDIVISIONS; t < maxs[1]+HALF_SKY_SUBDIVISIONS; t++ )
 	{
@@ -436,7 +432,6 @@ static void DrawSkySide( struct image_s *image, const int mins[2], const int max
 
 		qglEnd();
 	}
-#endif
 }
 
 static void DrawSkyBox( shader_t *shader )
@@ -498,7 +493,7 @@ static void DrawSkyBox( shader_t *shader )
 							( t - HALF_SKY_SUBDIVISIONS ) / ( float ) HALF_SKY_SUBDIVISIONS, 
 							i, 
 							s_skyTexCoords[t][s], 
-							s_skyPoints[t][s] );
+							s_skyPoints[t][s] , backEnd.viewParms.zFar);
 			}
 		}
 
@@ -642,7 +637,7 @@ static void FillCloudBox( const shader_t *shader, int stage )
 							( t - HALF_SKY_SUBDIVISIONS ) / ( float ) HALF_SKY_SUBDIVISIONS, 
 							i, 
 							NULL,
-							s_skyPoints[t][s] );
+							s_skyPoints[t][s] , backEnd.viewParms.zFar);
 
 				s_skyTexCoords[t][s][0] = s_cloudTexCoords[i][t][s][0];
 				s_skyTexCoords[t][s][1] = s_cloudTexCoords[i][t][s][1];
@@ -699,9 +694,8 @@ void R_InitSkyTexCoords( float heightCloud )
 	vec3_t skyVec;
 	vec3_t v;
 
-	// init zfar so MakeSkyVec works even though
-	// a world hasn't been bounded
-	backEnd.viewParms.zFar = 1024;
+	// MakeSkyVec with a fixed zfar: only the direction matters here, and this runs
+	// on the main thread (shader parsing) where backEnd belongs to the render thread.
 
 	for ( i = 0; i < 6; i++ )
 	{
@@ -714,7 +708,7 @@ void R_InitSkyTexCoords( float heightCloud )
 							( t - HALF_SKY_SUBDIVISIONS ) / ( float ) HALF_SKY_SUBDIVISIONS, 
 							i, 
 							NULL,
-							skyVec );
+							skyVec , 1024);
 
 				// compute parametric value 'p' that intersects with cloud layer
 				p = ( 1.0f / ( 2 * DotProduct( skyVec, skyVec ) ) ) *
@@ -854,7 +848,7 @@ void RB_StageIteratorSky( void ) {
 #ifdef __vita__
     if (vita_skip_mask && (vita_skip_mask->integer & 32)) return;
 #endif
-	if ( r_fastsky->integer || tr.farclip ) {
+	if ( r_fastsky->integer || backEnd.viewParms.farclip ) {
 		return;
 	}
 
@@ -885,8 +879,18 @@ void RB_StageIteratorSky( void ) {
 		qglPopMatrix();
 
 #ifdef __vita__
-		/* DrawSkySide leaves the array state expected by generic draws. */
-		qglEnableClientState( GL_VERTEX_ARRAY );
+		/* DrawSkyBox routes through vitaGL's legacy immediate-mode
+		 * pool, which leaves ffp_dirty_vert / ffp_dirty_frag = GL_TRUE
+		 * (good — forces the next FFP draw to rebuild from app
+		 * pointers). The ONE thing we need: make sure
+		 * GL_VERTEX_ARRAY stays enabled — vitaGL's
+		 * _glDrawElements_FixedFunctionIMPL silently early-returns
+		 * if bit 0 of ffp_vertex_attrib_state is clear (draw.c:405)
+		 * and the previous "fix" that disabled the client states
+		 * actually CAUSED the m1l1 vertex artefact (legacy_pool
+		 * reused while glDrawElements no-oped). Leave every other
+		 * pointer/texture state alone. */
+		qglEnableClientState(GL_VERTEX_ARRAY);
 #endif
 	}
 
