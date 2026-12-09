@@ -31,6 +31,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "../sys/sys_local.h"
 #include "../sys/sys_update_checker.h"
 #include "../uilib/uimessage.h"
+#ifdef __vita__
+#    include <psp2/power.h>
+#endif
 
 extern "C" {
 	#include "../sys/sys_loadlib.h"
@@ -1314,6 +1317,13 @@ CL_Connect
 */
 void CL_Connect( const char *server, netadrtype_t family ) {
 	const char *serverString;
+
+#if defined(__vita__)
+	// a remote server needs the sockets, which stay off in the campaigns
+	if ( Q_stricmp( server, "localhost" ) && !CL_VitaNetEnsure() ) {
+		return;
+	}
+#endif
 
 	// save arguments for reconnect
 	switch(family)
@@ -2701,6 +2711,18 @@ void CL_Frame ( int msec ) {
 	}
 #endif
 
+#ifdef __vita__
+	// Test runs (vita_test.cfg present, see common.c): skip the intro movies and screens
+	// as if a button were pressed, so the test starts without anyone at the Vita.
+	{
+		static cvar_t *skip;
+		if (!skip) skip = Cvar_Get("vita_test_skipintro", "0", CVAR_TEMP);
+		if (skip->integer && !CL_FinishedIntro()) {
+			UI_StartStageKeyEvent();
+		}
+	}
+#endif
+
 	if (CL_FinishedIntro()) {
 		if (clc.state == CA_DISCONNECTED) {
 			if (!UI_MenuActive() && !com_sv_running->integer) {
@@ -2815,7 +2837,8 @@ void CL_Frame ( int msec ) {
 	int                 _vita_t1, _vita_t2, _vita_t3, _vita_t4, _vita_t5, _vita_t6;
 	static int          _vita_lastPrint = 0;
 	int                 _vita_now = _vita_t0;
-	qboolean            _vita_doPrint = (_vita_now - _vita_lastPrint) >= 1000;
+	extern int          vp_on; /* r_vita_perflog (qcommon/vita_prof.h): off for players */
+	qboolean            _vita_doPrint = vp_on && (_vita_now - _vita_lastPrint) >= 1000;
 #endif
 	// see if we need to update any userinfo
 	CL_CheckUserinfo();
@@ -2888,6 +2911,16 @@ void CL_Frame ( int msec ) {
 			_vita_t5 - _vita_t4,    /* S_Update */
 			_vita_t6 - _vita_t5,    /* SCR_RunCinematic */
 			_vita_t6 - _vita_t0);   /* total */
+		/* Actual clocks every ~10 prints (s), to confirm an overclock (PSVshell etc.)
+		 * is really in effect while playing. MHz. */
+		{
+			static int s_clockPrints = 0;
+			if ((s_clockPrints++ % 10) == 0) {
+				Com_Printf("VITA-CLOCK: arm=%d gpu=%d bus=%d xbar=%d MHz\n",
+					scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency(),
+					scePowerGetBusClockFrequency(), scePowerGetGpuXbarClockFrequency());
+			}
+		}
 	}
 #endif
 
