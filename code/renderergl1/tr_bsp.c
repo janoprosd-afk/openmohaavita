@@ -1753,6 +1753,7 @@ static	void R_LoadSubmodels(gamelump_t* l) {
         model->type = MOD_BRUSH;
         model->d.bmodel = out;
         Com_sprintf( model->name, sizeof( model->name ), "*%d", i );
+        R_ModelHash_Add( model );
 
         for (j=0 ; j<3 ; j++) {
             out->bounds[0][j] = LittleFloat (in->mins[j]);
@@ -2302,7 +2303,22 @@ RE_LoadWorldMap
 Called directly from cgame
 =================
 */
+#ifdef __vita__
+static void RE_LoadWorldMap_Real( const char *name );
+
 void RE_LoadWorldMap( const char *name ) {
+	VP_BEGIN( lpT );
+	RE_LoadWorldMap_Real( name );
+	lp_acc[LP_WORLD] += VP_Now() - lpT;
+}
+
+static void RE_LoadWorldMap_Real( const char *name ) {
+#else
+void RE_LoadWorldMap( const char *name ) {
+#endif
+	// Replaces the world (and its VBO) the render thread may still be drawing.
+	R_SyncRenderThread();
+
     int			i;
     dheader_t	header;
     fileHandle_t	h;
@@ -2504,6 +2520,7 @@ void RE_LoadWorldMap( const char *name ) {
 
     ri.UI_LoadResource("*111");
     R_Sphere_InitLights();
+    R_InitSunFlare();
     ri.UI_LoadResource("*112");
     R_InitTerrain();
     ri.UI_LoadResource("*113");
