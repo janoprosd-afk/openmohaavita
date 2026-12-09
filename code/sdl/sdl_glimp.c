@@ -115,6 +115,64 @@ QGL_ARB_vertex_array_object_PROCS;
 QGL_EXT_direct_state_access_PROCS;
 #undef GLE
 
+#ifdef __vita__
+/*
+ * r_vita_gltrace 1 (diagnostic): every qgl* pointer goes through a thunk that
+ * reports GL calls made by the main thread while the render thread may still be
+ * executing a frame (vitaGL is not thread-safe). The thunk saves the argument
+ * registers, calls R_GLTraceCheck(return address, name) and tail-jumps to vitaGL.
+ */
+void R_GLTraceCheck( void *caller, const char *name );
+
+#define GLTRACE_THUNK( name ) \
+	__attribute__((used)) static void *gltrace_real_##name; \
+	__attribute__((used)) static const char gltrace_nm_##name[] = #name; \
+	__attribute__((naked, used)) static void gltrace_thunk_##name( void ) { \
+		__asm__ volatile( \
+			"push {r0-r3, r12, lr}\n\t" \
+			"vpush {d0-d7}\n\t" \
+			"mov r0, lr\n\t" \
+			"ldr r1, =gltrace_nm_" #name "\n\t" \
+			"bl R_GLTraceCheck\n\t" \
+			"vpop {d0-d7}\n\t" \
+			"pop {r0-r3, r12, lr}\n\t" \
+			"ldr r12, =gltrace_real_" #name "\n\t" \
+			"ldr r12, [r12]\n\t" \
+			"bx r12\n\t" \
+			".ltorg\n\t" ); \
+	}
+#define GLE( ret, name, ... ) GLTRACE_THUNK( name )
+QGL_1_1_PROCS;
+QGL_1_1_FIXED_FUNCTION_PROCS;
+QGL_DESKTOP_1_1_PROCS;
+QGL_DESKTOP_1_1_FIXED_FUNCTION_PROCS;
+QGL_1_3_PROCS;
+GLTRACE_THUNK( ActiveTextureARB )
+GLTRACE_THUNK( ClientActiveTextureARB )
+GLTRACE_THUNK( MultiTexCoord2fARB )
+#undef GLE
+
+static void GLimp_VitaInstallGLTrace( void ) {
+#define GLTRACE_INSTALL( name ) \
+	if ( qgl##name && (void *)qgl##name != (void *)gltrace_thunk_##name ) { \
+		gltrace_real_##name = (void *)qgl##name; \
+		*(void **)&qgl##name = (void *)gltrace_thunk_##name; \
+	}
+#define GLE( ret, name, ... ) GLTRACE_INSTALL( name )
+	QGL_1_1_PROCS;
+	QGL_1_1_FIXED_FUNCTION_PROCS;
+	QGL_DESKTOP_1_1_PROCS;
+	QGL_DESKTOP_1_1_FIXED_FUNCTION_PROCS;
+	QGL_1_3_PROCS;
+	GLTRACE_INSTALL( ActiveTextureARB )
+	GLTRACE_INSTALL( ClientActiveTextureARB )
+	GLTRACE_INSTALL( MultiTexCoord2fARB )
+#undef GLE
+#undef GLTRACE_INSTALL
+	ri.Printf( PRINT_ALL, "GL-TRACE: installed (R_GLTraceCheck at %p)\n", (void *)R_GLTraceCheck );
+}
+#endif
+
 /*
 ===============
 GLimp_Shutdown
@@ -448,6 +506,11 @@ static void GLimp_ClearProcAddresses( void ) {
 GLimp_SetMode
 ===============
 */
+#ifdef __vita__
+static int s_vitaWidth = 960, s_vitaHeight = 544;
+/* the size vitaGL renders at (r_vita_resolution), for the boot splash */
+void Vita_RenderSize(int *w, int *h) { *w = s_vitaWidth; *h = s_vitaHeight; }
+#endif
 static int GLimp_SetMode(int mode, qboolean fullscreen, qboolean noborder, qboolean fixedFunction)
 {
 #ifdef __vita__
@@ -506,22 +569,46 @@ static int GLimp_SetMode(int mode, qboolean fullscreen, qboolean noborder, qbool
 	 * the first R_IssuePendingRenderCommands of the frame, the point
 	 * where the queued 3D scene actually submits). Bumping to 32 MB
 	 * gives ~30 frames of headroom so vitaGL never blocks mid-frame. */
-	vglInitExtended( 4 * 1024 * 1024, 960, 544, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE );
+	/* r_vita_resolution 1: render at 720x408, which the Vita's display scales to the
+	 * whole screen; the GPU fills 44% fewer pixels (water, smoke and fog are what make
+	 * the D-Day beach GPU bound). Read once here: vitaGL starts with it. */
+	{
+		static qboolean vglStarted = qfalse;
+		if ( !vglStarted ) {
+			/* not latched: a change applies at the next start of the game (vitaGL cannot
+			 * start twice, so a vid_restart keeps the size it started with) */
+			const cvar_t *res  = ri.Cvar_Get( "r_vita_resolution", "0", CVAR_ARCHIVE );
+			/* test runs (vita_test_early.cfg) set this one, which is never saved */
+			const cvar_t *test = ri.Cvar_Get( "r_vita_resolution_test", "-1", CVAR_TEMP );
+			const int     mode = test->integer >= 0 ? test->integer : res->integer;
+			s_vitaWidth  = mode == 1 ? 720 : 960;
+			s_vitaHeight = mode == 1 ? 408 : 544;
+			ri.Printf( PRINT_ALL, "[VITA] render resolution %dx%d\n", s_vitaWidth, s_vitaHeight );
+			/* vitaGL's garbage collector thread may run on any core by default, the render
+			 * thread's (core 1) included: keep it on core 2 with the game's server thread,
+			 * which leaves the most room. Must be set before vglInit*. */
+			{
+				extern void vglSetupGarbageCollector( int priority, int affinity );
+				vglSetupGarbageCollector( 0x10000100, 0x40000 /* SCE_KERNEL_CPU_MASK_USER_2 */ );
+			}
+			vglInitExtended( 4 * 1024 * 1024, s_vitaWidth, s_vitaHeight, 16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_NONE );
+			vglStarted = qtrue;
+		}
+	}
 
-	/* TEMPORARY BOOT DIAGNOSTIC:
-	 * The last boot.log line currently is "[splash] loaded ..., painting".
-	 * That message is printed immediately BEFORE Vita_BootSplash_Show()
-	 * starts issuing GL calls and vglSwapBuffers(). Skip the splash entirely
-	 * for one build so we can tell whether the crash is inside the splash
-	 * path or later in renderer initialization. Restore the splash after
-	 * the first successful boot. */
-	ri.Printf( PRINT_ALL, "[VITA boot-test] splash skipped; continuing renderer init\n" );
+	/* Bridge the LiveArea startup.png onto our first GL frame so the
+	 * zoom-in animation flows straight into a static splash that stays
+	 * up until the engine begins rendering its menu / cinematic. */
+	{
+		extern void Vita_BootSplash_Show(void);
+		Vita_BootSplash_Show();
+	}
 
 	{ extern void Sys_VitaDumpMemSnapshot(const char *); Sys_VitaDumpMemSnapshot("T3 post-vglInit"); }
 
-	glConfig.vidWidth         = 960;
-	glConfig.vidHeight        = 544;
-	glConfig.windowAspect     = 960.0f / 544.0f;
+	glConfig.vidWidth         = s_vitaWidth;
+	glConfig.vidHeight        = s_vitaHeight;
+	glConfig.windowAspect     = (float)s_vitaWidth / s_vitaHeight;
 	glConfig.colorBits        = 32;
 	glConfig.depthBits        = 24;
 	glConfig.stencilBits      = 8;
@@ -1064,9 +1151,18 @@ static void GLimp_InitExtensions( qboolean fixedFunction )
 
 	glConfig.textureCompression = TC_NONE;
 
+#ifdef __vita__
+	// No compressed textures on the Vita: vitaGL's compressed upload crashes on the
+	// hardware and qglCompressedTexImage2D is not wired. The first start reports the
+	// extension as missing, but a vid_restart found it, loaded the game's .dds files
+	// and called that NULL pointer.
+	ri.Printf( PRINT_ALL, "...compressed textures off on the Vita\n" );
+	if ( 0 )
+#else
 	// GL_EXT_texture_compression_s3tc
 	if ( ( QGLES_VERSION_ATLEAST( 2, 0 ) || SDL_GL_ExtensionSupported( "GL_ARB_texture_compression" ) ) &&
 	     SDL_GL_ExtensionSupported( "GL_EXT_texture_compression_s3tc" ) )
+#endif
 	{
 		if ( r_ext_compressed_textures->value )
 		{
@@ -1084,7 +1180,11 @@ static void GLimp_InitExtensions( qboolean fixedFunction )
 	}
 
 	// GL_S3_s3tc ... legacy extension before GL_EXT_texture_compression_s3tc.
+#ifdef __vita__
+	if ( 0 )
+#else
 	if (glConfig.textureCompression == TC_NONE)
+#endif
 	{
 		if ( SDL_GL_ExtensionSupported( "GL_S3_s3tc" ) )
 		{
@@ -1407,6 +1507,12 @@ success:
 	// initialize extensions
 	GLimp_InitExtensions( fixedFunction );
 
+#ifdef __vita__
+	if ( ri.Cvar_Get( "r_vita_gltrace", "0", CVAR_LATCH )->integer ) {
+		GLimp_VitaInstallGLTrace();
+	}
+#endif
+
 	ri.Cvar_Get( "r_availableModes", "", CVAR_ROM );
 
 	// This depends on SDL_INIT_VIDEO, hence having it here
@@ -1449,7 +1555,8 @@ void GLimp_EndFrame( void )
 			vglSwapBuffers( 1 );
 			int swap_t1 = Sys_Milliseconds();
 			int now = swap_t1;
-			if ((now - s_lastSwapPrint) >= 1000) {
+			extern int vp_on; /* r_vita_perflog (qcommon/vita_prof.h): off for players */
+			if (vp_on && (now - s_lastSwapPrint) >= 1000) {
 				s_lastSwapPrint = now;
 				ri.Printf(PRINT_ALL, "GFX-SWAP: vglSwapBuffers=%d ms\n", swap_t1 - swap_t0);
 			}
