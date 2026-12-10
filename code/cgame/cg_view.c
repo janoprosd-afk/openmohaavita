@@ -490,14 +490,23 @@ static int CG_CalcFov(void)
     float v;
     int   contents;
     float fov_x, fov_y;
+    float camera_fov;
     int   inwater;
     float fov_ratio;
 
+    // Optional client-side universal zoom for weapons without native sights.
+    // Do not stack it on top of the weapon's own secondary-attack zoom.
+    camera_fov = cg.camera_fov;
+    if (cg_vitaZoom && cg_vitaZoom->integer &&
+        !cg.predicted_player_state.stats[STAT_INZOOM]) {
+        camera_fov *= 0.62f;
+    }
+
     fov_ratio = (float)cg.refdef.width / (float)cg.refdef.height * (3.0 / 4.0);
     if (fov_ratio == 1) {
-        fov_x = cg.camera_fov;
+        fov_x = camera_fov;
     } else {
-        fov_x = RAD2DEG(atan(tan(DEG2RAD(cg.camera_fov / 2.0)) * fov_ratio)) * 2.0;
+        fov_x = RAD2DEG(atan(tan(DEG2RAD(camera_fov / 2.0)) * fov_ratio)) * 2.0;
     }
 
     x = cg.refdef.width / tan(fov_x / 360 * M_PI);
