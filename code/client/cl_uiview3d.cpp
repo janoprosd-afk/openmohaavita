@@ -1514,14 +1514,7 @@ void CL_VitaPerfMenu_Draw(class UIFont *menuFont, float screenW, float screenH)
     /* Title */
     menuFont->setColor(UWhite);
     menuFont->Print(boxX + 12.0f, boxY + 7.0f, VitaMenu_Latin1(VT(g_pmDebug ? "DEBUG" : "VITA SETTINGS")), -1, NULL);
-#ifdef __vita__
-    {
-        const char *about = VitaMenu_Latin1(va("v%s  -  %s", VitaUpdate_CurrentVersion(),
-                                               va(VT("PS Vita port by %s, made with love"), VITA_PORT_AUTHOR)));
-        menuFont->setColor(UColor(1.0f, 0.85f, 0.45f, 1.0f));
-        menuFont->Print(boxX + boxW - 12.0f - (float)menuFont->getWidth(about, -1), boxY + 7.0f, about, -1, NULL);
-    }
-#endif
+/* Vita port author/version overlay removed. Keep the settings menu title only. */
 
     /* Tabs */
     y = boxY + 40.0f;
