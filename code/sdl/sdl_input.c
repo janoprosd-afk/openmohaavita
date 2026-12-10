@@ -801,6 +801,32 @@ static void IN_GamepadMove( void )
 		int axis = GP_AXIS(SDL_CONTROLLER_AXIS_LEFTX + i);
 		int oldAxis = stick_state.oldaaxes[i];
 
+		/*
+		 * SDL controller triggers are normally reported as 0..32767, but
+		 * some SDL2 platform backends expose the same trigger axes as
+		 * -32768..32767 (released at -32768). Treating that released value
+		 * with abs() below makes it look fully pressed, so the virtual
+		 * PAD0_LEFTTRIGGER / PAD0_RIGHTTRIGGER key never gets a fresh
+		 * key-down when the trigger is actually pulled.
+		 *
+		 * Detect the signed-range form once, from the released/initial
+		 * value, and remap it to SDL's standard 0..32767 trigger range.
+		 */
+		if (i == SDL_CONTROLLER_AXIS_TRIGGERLEFT || i == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) {
+			static qboolean triggerModeKnown[2] = { qfalse, qfalse };
+			static qboolean triggerSignedRange[2] = { qfalse, qfalse };
+			int triggerIndex = (i == SDL_CONTROLLER_AXIS_TRIGGERLEFT) ? 0 : 1;
+			if (!triggerModeKnown[triggerIndex]) {
+				triggerSignedRange[triggerIndex] = (axis < -1000);
+				triggerModeKnown[triggerIndex] = qtrue;
+				Com_Printf("[joy] %s trigger axis raw=%d range=%s\\n",
+					triggerIndex == 0 ? "L" : "R", axis,
+					triggerSignedRange[triggerIndex] ? "signed" : "0..32767");
+			}
+			if (triggerSignedRange[triggerIndex])
+				axis = (axis + 32768) / 2;
+		}
+
 		// Smoothly ramp from dead zone to maximum value
 		float f = ((float)abs(axis) / 32767.0f - in_joystickThreshold->value) / (1.0f - in_joystickThreshold->value);
 
