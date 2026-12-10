@@ -1468,27 +1468,13 @@ static void VitaUpdate_Draw(class UIFont *font, float screenW, float screenH)
 }
 #endif
 
-/* Who made this port and which version it is: bottom left of the main menu. */
-#define VITA_PORT_AUTHOR "HenryKun55"
-
+/* The port credits are kept out of the main menu for a clean presentation.
+ * Project and license information remains in the source distribution. */
 void CL_VitaCredits_Draw(class UIFont *font, float screenW, float screenH)
 {
-#ifdef __vita__
-    const char *lines[3];
-    float       y;
-
-    if (!font) return;
-    lines[0] = VitaMenu_Latin1(va(VT("OpenMoHAA for PS Vita, version %s"), VitaUpdate_CurrentVersion()));
-    lines[1] = VitaMenu_Latin1(va(VT("PS Vita port by %s, made with love"), VITA_PORT_AUTHOR));
-    lines[2] = VitaMenu_Latin1(VT("Medal of Honor (c) Electronic Arts. OpenMoHAA is free software (GPL)."));
-    y = screenH - 3 * 16.0f - 8.0f;
-    for (int i = 0; i < 3; i++, y += 16.0f) {
-        font->setColor(UColor(0.0f, 0.0f, 0.0f, 0.8f)); /* shadow, readable on any background */
-        font->Print(11.0f, y + 1.0f, lines[i], -1, NULL);
-        font->setColor(i == 0 ? UColor(1.0f, 0.85f, 0.45f, 0.95f) : UColor(1.0f, 1.0f, 1.0f, 0.8f));
-        font->Print(10.0f, y, lines[i], -1, NULL);
-    }
-#endif
+    (void)font;
+    (void)screenW;
+    (void)screenH;
 }
 
 void CL_VitaPerfMenu_Draw(class UIFont *menuFont, float screenW, float screenH)
